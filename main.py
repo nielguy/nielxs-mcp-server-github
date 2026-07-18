@@ -264,10 +264,10 @@ if __name__ == "__main__":
 
 # "mcpServers": {
 #     "github-reader": {
-#       "command": "/Users/shubhronilbiswas/.local/bin/uv",
+#       "command": "/Users/nielxs/.local/bin/uv",
 #       "args": [
 #         "run",
-#         "--directory", "/Users/shubhronilbiswas/Downloads/github/nielxs-mcp-server-github",
+#         "--directory", "/Users/nielxs/Downloads/github/nielxs-mcp-server-github",
 #         "main.py"
 #       ]
 #     }
