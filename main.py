@@ -55,6 +55,14 @@ def is_valid_ref(ref: str) -> bool:
     pattern = r"^[a-zA-Z0-9._/\-]+$"
     return bool(re.match(pattern, ref)) and len(ref) <= 100
 
+def is_valid_commit_sha(commit_sha: str) -> bool:
+    pattern = r"^[a-fA-F0-9]{7,40}$"
+    return bool(re.match(pattern, commit_sha))
+
+def is_valid_pr_number(pr_number: int) -> bool:
+    """Validates that the PR number is a positive integer."""
+    return isinstance(pr_number, int) and pr_number > 0
+
 def sanitize_log_input(text: str) -> str:
     """Removes control characters and line breaks to prevent log injection."""
     if not isinstance(text, str):
@@ -209,7 +217,12 @@ async def read_github_file(repo: str, path: str, ref: str = "main") -> str:
     except Exception:
         return "Error: Failed to safely decode file content."
 
-    return structure_untrusted_content(raw_content, repo, path, ref)
+    return structure_untrusted_content(
+        text=raw_content,
+        repo=repo,
+        path=path,
+        ref=ref
+    )
 
 @app.resource("github://prs/{repo}")
 async def list_open_prs(repo: str) -> str:
@@ -272,6 +285,203 @@ async def list_open_prs(repo: str) -> str:
     }))
 
     return json.dumps(simplified, indent=2)
+
+# @app.tool()
+# async def get_commit_info(repo: str, commit_sha: str) -> str:
+#     """
+#     Retrieves metadata and the raw diff content  for a specific commit SHA.
+#
+#     Args:
+#         repo (str): Repository in 'owner/repo' format.
+#         commit_sha (str): The full or short commit hash/ID.
+#     """
+#     if not is_valid_repo(repo):
+#         safe_repo = sanitize_log_input(repo)[:50]
+#         logger.warning(json.dumps({"msg": "Rejected invalid repo name", "input": safe_repo}))
+#         return "Error: Invalid repository format. Expected 'owner/repo'."
+#
+#     if not is_valid_commit_sha(commit_sha):
+#         return "Error: Invalid commit SHA format. Expected 'sha'."
+#
+#     await rate_limiter.wait()
+#
+#     safe_owner_repo = "/".join([urllib.parse.quote(seg) for seg in repo.split("/")])
+#     url = f"{GITHUB_API}/repos/{safe_owner_repo}/commits/{commit_sha}"
+#
+#     headers = {
+#         "Accept": "application/vnd.github.v3.diff",
+#         "X-Github-Api-Version": "2022-11-28",
+#         "User-Agent": "MCP-Github-Reader-App"
+#     }
+#
+#     if GITHUB_TOKEN:
+#         headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+#
+#     async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
+#         try:
+#             response = await client.get(url, headers=headers)
+#             response.raise_for_status()
+#             commit_diff = response.text
+#         except httpx.HTTPStatusError:
+#             return f"Error: Failed to fetch commit {commit_sha}."
+#         except httpx.RequestError:
+#             return "Error: Network error while fetching commit information."
+#
+#     return structure_untrusted_content(
+#         text=commit_diff,
+#         repo=repo,
+#         path=f"commit_{commit_sha[:7]}.diff",
+#         ref=commit_sha
+#     )
+
+@app.tool()
+async def get_commit_info(repo: str, commit_sha: str) -> str:
+    """
+    Retrieves metadata and the raw diff content  for a specific commit SHA.
+
+    Args:
+        repo (str): Repository in 'owner/repo' format.
+        commit_sha (str): The full or short commit hash/ID.
+    """
+    if not is_valid_repo(repo):
+        safe_repo = sanitize_log_input(repo)[:50]
+        logger.warning(json.dumps({"msg": "Rejected invalid repo name", "input": safe_repo}))
+        return "Error: Invalid repository format. Expected 'owner/repo'."
+
+    if not is_valid_commit_sha(commit_sha):
+        return "Error: Invalid commit SHA format. Expected 'sha'."
+
+    await rate_limiter.wait()
+
+    safe_owner_repo = "/".join([urllib.parse.quote(seg) for seg in repo.split("/")])
+    url = f"{GITHUB_API}/repos/{safe_owner_repo}/commits/{commit_sha}"
+
+    headers = {
+        "Accept": "application/vnd.github.v3.diff",
+        "X-Github-Api-Version": "2022-11-28",
+        "User-Agent": "MCP-Github-Reader-App"
+    }
+
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+
+    async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
+        try:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            commit_diff = response.text
+        except httpx.HTTPStatusError:
+            return f"Error: Failed to fetch commit {commit_sha}."
+        except httpx.RequestError:
+            return "Error: Network error while fetching commit information."
+
+    return commit_diff
+
+
+# @app.tool()
+# async def get_pr_diff(repo: str, pr_number: int) -> str:
+#     """
+#     Retrieves the raw code diff content for a specific pull request.
+#
+#     Args:
+#         repo (str): Repository in 'owner/repo' format (e.g., 'octocat/Hello-World').
+#         pr_number (int): The pull request number (e.g., 42).
+#     """
+#     if not is_valid_repo(repo):
+#         safe_repo = sanitize_log_input(repo)[:50]
+#         logger.warning(json.dumps({"msg": "Rejected invalid repo name", "input": safe_repo}))
+#         return "Error: Invalid repository format. Expected 'owner/repo'."
+#
+#     if not is_valid_pr_number(pr_number):
+#         return "Error: Invalid PR number format. Expected a positive integer."
+#
+#     await rate_limiter.wait()
+#
+#     safe_owner_repo = "/".join([urllib.parse.quote(seg) for seg in repo.split("/")])
+#     url = f"{GITHUB_API}/repos/{safe_owner_repo}/pulls/{pr_number}"
+#
+#     headers = {
+#         "Accept": "application/vnd.github.v3.diff",
+#         "X-Github-Api-Version": "2022-11-28",
+#         "User-Agent": "MCP-Github-Reader-App"
+#     }
+#
+#     if GITHUB_TOKEN:
+#         headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+#
+#     async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, follow_redirects=True) as client:
+#         try:
+#             response = await client.get(url, headers=headers)
+#             response.raise_for_status()
+#             pr_diff = response.text
+#         except httpx.HTTPStatusError as e:
+#             status_code = e.response.status_code
+#             logger.warning(f"GitHub API error {status_code} for PR Diff: {sanitize_log_input(repo)} PR #{pr_number}")
+#
+#             if status_code == 406:
+#                 return f"Error: Pull Request #{pr_number} diff is too large (> 3000 lines) to fetch via REST API."
+#             if status_code == 404:
+#                 return f"Error: Pull Request #{pr_number} or repository not found. Verify your permissions/token."
+#             return f"Error: Failed to fetch diff (HTTP Status {status_code})."
+#         except httpx.RequestError:
+#             return "Error: Network error while fetching the Pull Request diff."
+#
+#     return structure_untrusted_content(
+#         text=pr_diff,
+#         repo=repo,
+#         path=f"pull_request_{pr_number}.diff",
+#         ref=f"PR_{pr_number}"
+#     )
+
+@app.tool()
+async def get_pr_diff(repo: str, pr_number: int) -> str:
+    """
+    Retrieves the raw code diff content for a specific pull request.
+
+    Args:
+        repo (str): Repository in 'owner/repo' format (e.g., 'octocat/Hello-World').
+        pr_number (int): The pull request number (e.g., 42).
+    """
+    if not is_valid_repo(repo):
+        safe_repo = sanitize_log_input(repo)[:50]
+        logger.warning(json.dumps({"msg": "Rejected invalid repo name", "input": safe_repo}))
+        return "Error: Invalid repository format. Expected 'owner/repo'."
+
+    if not is_valid_pr_number(pr_number):
+        return "Error: Invalid PR number format. Expected a positive integer."
+
+    await rate_limiter.wait()
+
+    safe_owner_repo = "/".join([urllib.parse.quote(seg) for seg in repo.split("/")])
+    url = f"{GITHUB_API}/repos/{safe_owner_repo}/pulls/{pr_number}"
+
+    headers = {
+        "Accept": "application/vnd.github.v3.diff",
+        "X-Github-Api-Version": "2022-11-28",
+        "User-Agent": "MCP-Github-Reader-App"
+    }
+
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+
+    async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, follow_redirects=True) as client:
+        try:
+            response = await client.get(url, headers=headers)
+            response.raise_for_status()
+            pr_diff = response.text
+        except httpx.HTTPStatusError as e:
+            status_code = e.response.status_code
+            logger.warning(f"GitHub API error {status_code} for PR Diff: {sanitize_log_input(repo)} PR #{pr_number}")
+
+            if status_code == 406:
+                return f"Error: Pull Request #{pr_number} diff is too large (> 3000 lines) to fetch via REST API."
+            if status_code == 404:
+                return f"Error: Pull Request #{pr_number} or repository not found. Verify your permissions/token."
+            return f"Error: Failed to fetch diff (HTTP Status {status_code})."
+        except httpx.RequestError:
+            return "Error: Network error while fetching the Pull Request diff."
+
+    return pr_diff
 
 
 if __name__ == "__main__":

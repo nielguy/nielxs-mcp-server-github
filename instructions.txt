@@ -1,0 +1,18 @@
+To run this application, simply do
+
+-> uv run main.py
+
+To test this in ui, simply do
+
+-> npx @modelcontextprotocol/inspector
+
+
+To do both in same command, simply do
+
+-> npx @modelcontextprotocol/inspector uv run main.py
+
+
+
+specific flow of this application for specific purpose
+
+user raises Pull Request (nielguy/nielxs-dummy-flask-display-application)  -->>  github webhook  -->>  client application (nielguy/nielxs-github-ai-agents)  -->>  this application  -->>  client application (nielguy/nielxs-github-ai-agents)  -->> github webhook  -->> post comment on Pull Request
