@@ -484,6 +484,118 @@ async def get_pr_diff(repo: str, pr_number: int) -> str:
     return pr_diff
 
 
+@app.tool()
+async def review_pull_request(repo: str, pr_number: int, event_name: str) -> str:
+    """
+    Submits a pull request review (approval or change request) to GitHub.
+
+    Args:
+        repo (str): Repository in 'owner/repo' format (e.g., 'octocat/Hello-World').
+        pr_number (int): The pull request number (e.g., 42).
+        event_name (str): Action to take. Must be either 'APPROVE' or 'REQUEST_CHANGES'.
+    """
+    if not is_valid_repo(repo):
+        safe_repo = sanitize_log_input(repo)[:50]
+        logger.warning(json.dumps({"msg": "Rejected invalid repo name", "input": safe_repo}))
+        return "Error: Invalid repository format. Expected 'owner/repo'."
+
+    if not is_valid_pr_number(pr_number):
+        return "Error: Invalid PR number format. Expected a positive integer."
+
+    if event_name.upper() not in ["APPROVE", "REQUEST_CHANGES"]:
+        return "Error: Invalid event name format. Expected either APPROVE or REQUEST_CHANGES."
+
+    await rate_limiter.wait()
+
+    review_pr_url = f"{GITHUB_API}/repos/{repo}/pulls/{pr_number}/reviews"
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "MCP-Github-Reader-App"
+    }
+
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+
+    data = {
+        "body": "Automated review via MCP AI Assistant.",
+        "event": event_name.upper()
+    }
+
+    async with httpx.AsyncClient() as client:
+        try:
+            response = await client.post(url=review_pr_url, headers=headers, json=data)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            status_code = e.response.status_code
+            logger.warning(f"GitHub API error {status_code} for PR Review: {sanitize_log_input(repo)} PR #{pr_number}")
+
+            if status_code == 404:
+                return f"Error: Pull Request #{pr_number} or repository not found. Verify your permissions/token."
+
+            if status_code == 422:
+                try:
+                    error_json = response.json()
+                    errors = error_json.get("errors", [])
+                    if any("can not approve your own pull request" in str(err).lower() for err in errors):
+                        return f"Skipped review: Authors cannot approve their own pull requests: {pr_number}."
+                except Exception:
+                    pass
+            return f"Error: Failed to submit review: {response.text} (HTTP Status {status_code})."
+        except httpx.RequestError:
+            return f"Error: Network error while reviewing the Pull Request: {pr_number}."
+
+    return f"Successfully submitted {event_name.upper()} review for PR #{pr_number}"
+
+
+@app.tool()
+async def post_comment_to_github(repo: str, pr_num: int, comment: str) -> str:
+    """
+    Post comment to pull request number for given repository to the GitHub API.
+
+    Args:
+        repo (str): Repository in 'owner/repo' format (e.g., 'octocat/Hello-World').
+        pr_num (int): The pull request number (e.g., 42).
+        comment (str): The comment to post to the GitHub API.
+    """
+    if not is_valid_repo(repo):
+        safe_repo = sanitize_log_input(repo)[:50]
+        logger.warning(json.dumps({"msg": "Rejected invalid repo name", "input": safe_repo}))
+        return "Error: Invalid repository format. Expected 'owner/repo'."
+
+    if not is_valid_pr_number(pr_num):
+        return "Error: Invalid PR number format. Expected a positive integer."
+
+    await rate_limiter.wait()
+
+    safe_owner_repo = "/".join([urllib.parse.quote(seg) for seg in repo.split("/")])
+    url = f"{GITHUB_API}/repos/{safe_owner_repo}/issues/{pr_num}/comments"
+
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "X-Github-Api-Version": "2022-11-28",
+        "User-Agent": "MCP-Client-AI-Agent"
+    }
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+
+    payload = {"body": comment}
+    timeout = httpx.Timeout(10.0, read=30.0)
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        try:
+            response = await client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            status_code = e.response.status_code
+            logger.error(f"Failed to post comment to GitHub ({status_code}): {e.response.text}")
+            return f"Failed to post comment to GitHub ({status_code}): {e.response.text}"
+        except httpx.RequestError as e:
+            logger.error(f"Network error while communicating with GitHub API: {e}")
+            return f"Network error while communicating with GitHub API: {e}"
+
+    return f"Successfully posted comment to {repo}#{pr_num}"
+
 if __name__ == "__main__":
     try:
         logger.info(json.dumps({"msg": f"Starting Github Reader MCP server on port {port}..."}))
@@ -491,6 +603,7 @@ if __name__ == "__main__":
         app.run(
             transport="sse"
         )
+        # app.run(transport="stdio")
     except KeyboardInterrupt:
         logger.info(json.dumps({"msg": "Server shutdown initiated by user."}))
     except Exception as e:
